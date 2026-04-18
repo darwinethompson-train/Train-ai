@@ -1,0 +1,629 @@
+// ============================================================
+// TRAIN AI - Prisma Schema
+// Production-grade multi-tenant sports intelligence platform
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// ENUMS
+// ============================================================
+
+enum UserRole {
+  SUPER_ADMIN
+  ORG_OWNER
+  COACH
+  TRAINER
+  ATHLETE
+  PARENT
+}
+
+enum Sport {
+  FOOTBALL
+  BASKETBALL
+  BASEBALL
+  SOCCER
+  TRACK
+  WRESTLING
+  OTHER
+}
+
+enum Position {
+  // Football
+  QUARTERBACK
+  RUNNING_BACK
+  WIDE_RECEIVER
+  TIGHT_END
+  OFFENSIVE_LINEMAN
+  DEFENSIVE_LINEMAN
+  LINEBACKER
+  DEFENSIVE_BACK
+  SAFETY
+  CORNERBACK
+  KICKER
+  PUNTER
+  // Basketball
+  POINT_GUARD
+  SHOOTING_GUARD
+  SMALL_FORWARD
+  POWER_FORWARD
+  CENTER
+  // Baseball
+  PITCHER
+  CATCHER
+  INFIELDER
+  OUTFIELDER
+  // Soccer
+  GOALKEEPER
+  DEFENDER
+  MIDFIELDER
+  FORWARD
+  // Generic
+  MULTI_POSITION
+  OTHER_POSITION
+}
+
+enum ModuleStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum QuestionType {
+  MULTIPLE_CHOICE
+  TRUE_FALSE
+  SHORT_ANSWER
+  COVERAGE_ID
+  FRONT_RECOGNITION
+  ASSIGNMENT_ID
+  SITUATIONAL
+  DIAGRAM_LABEL
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  COMPLETED
+  ABANDONED
+}
+
+enum ReadinessStatus {
+  READY
+  ALMOST_READY
+  AT_RISK
+  INSUFFICIENT_DATA
+}
+
+enum SubscriptionPlan {
+  FREE
+  STARTER
+  PRO
+  ELITE
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  TRIALING
+  PAST_DUE
+  CANCELED
+  INCOMPLETE
+}
+
+enum NotificationType {
+  MODULE_ASSIGNED
+  MODULE_DUE
+  SCORE_ALERT
+  COACH_FEEDBACK
+  STREAK_REMINDER
+  TEAM_UPDATE
+  BILLING_ALERT
+}
+
+enum ConceptCategory {
+  FRONTS_RECOGNITION
+  COVERAGE_RECOGNITION
+  RUN_FITS
+  BLITZ_PICKUP
+  ROUTE_ADJUSTMENTS
+  PROGRESSIONS
+  SITUATIONAL_FOOTBALL
+  ASSIGNMENT_ALIGNMENT
+  PRESSURE_ANSWERS
+  FORMATIONS
+  PERSONNEL
+  GENERAL_IQ
+}
+
+// ============================================================
+// AUTH & USERS
+// ============================================================
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model User {
+  id             String    @id @default(cuid())
+  name           String?
+  email          String    @unique
+  emailVerified  DateTime?
+  image          String?
+  hashedPassword String?
+  role           UserRole  @default(ATHLETE)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  lastActiveAt   DateTime?
+
+  // Relations
+  accounts       Account[]
+  sessions       Session[]
+  athleteProfile AthleteProfile?
+  coachProfile   CoachProfile?
+  orgMemberships OrgMember[]
+  notifications  Notification[]
+  sentFeedback   CoachFeedback[] @relation("FeedbackFrom")
+
+  @@index([email])
+  @@index([role])
+}
+
+// ============================================================
+// ORGANIZATIONS & TEAMS
+// ============================================================
+
+model Organization {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  logoUrl     String?
+  sport       Sport    @default(FOOTBALL)
+  description String?
+  website     String?
+  city        String?
+  state       String?
+  country     String   @default("US")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Multi-tenant: each org has its own data
+  members      OrgMember[]
+  teams        Team[]
+  subscription Subscription?
+  modules      LearningModule[]
+  concepts     Concept[]
+
+  @@index([slug])
+}
+
+model OrgMember {
+  id             String       @id @default(cuid())
+  userId         String
+  organizationId String
+  role           UserRole
+  title          String?
+  joinedAt       DateTime     @default(now())
+  isActive       Boolean      @default(true)
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+  @@index([organizationId])
+  @@index([userId])
+}
+
+model Team {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  sport          Sport    @default(FOOTBALL)
+  season         String?
+  gradYear       Int?
+  description    String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  rosterEntries RosterEntry[]
+  assignments   ModuleAssignment[]
+
+  @@index([organizationId])
+}
+
+model RosterEntry {
+  id            String   @id @default(cuid())
+  teamId        String
+  athleteId     String
+  jerseyNumber  String?
+  position      Position @default(WIDE_RECEIVER)
+  depth         Int      @default(1) // depth chart position
+  isActive      Boolean  @default(true)
+  joinedAt      DateTime @default(now())
+
+  team    Team           @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  athlete AthleteProfile @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, athleteId])
+  @@index([teamId])
+  @@index([athleteId])
+}
+
+// ============================================================
+// PROFILES
+// ============================================================
+
+model AthleteProfile {
+  id             String    @id @default(cuid())
+  userId         String    @unique
+  firstName      String
+  lastName       String
+  dateOfBirth    DateTime?
+  gradYear       Int?
+  heightInches   Int?
+  weightLbs      Int?
+  primarySport   Sport     @default(FOOTBALL)
+  primaryPosition Position  @default(WIDE_RECEIVER)
+  secondaryPosition Position?
+  schoolName     String?
+  city           String?
+  state          String?
+  bio            String?
+  photoUrl       String?
+  recruitingActive Boolean @default(false)
+  parentEmail    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rosterEntries   RosterEntry[]
+  moduleAttempts  ModuleAttempt[]
+  iqScores        SportsIQScore[]
+  coachFeedback   CoachFeedback[]
+  streaks         LearningStreak?
+  notifications   Notification[]     @relation("AthleteNotifications")
+
+  @@index([userId])
+  @@index([primaryPosition])
+}
+
+model CoachProfile {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  firstName      String
+  lastName       String
+  title          String?
+  specialty      String?
+  bio            String?
+  photoUrl       String?
+  yearsExperience Int?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  modules       LearningModule[]
+  feedback      CoachFeedback[] @relation("CoachFeedback")
+  assignments   ModuleAssignment[]
+
+  @@index([userId])
+}
+
+// ============================================================
+// LEARNING MODULES & QUIZ ENGINE
+// ============================================================
+
+model Concept {
+  id             String          @id @default(cuid())
+  organizationId String?
+  name           String
+  description    String?
+  category       ConceptCategory @default(GENERAL_IQ)
+  sport          Sport           @default(FOOTBALL)
+  position       Position?       // null = applies to all positions
+  isGlobal       Boolean         @default(false) // global = available to all orgs
+  createdAt      DateTime        @default(now())
+
+  organization Organization?    @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  questions    Question[]
+  iqScores     SportsIQScore[]
+
+  @@index([organizationId])
+  @@index([category])
+  @@index([sport])
+}
+
+model LearningModule {
+  id             String       @id @default(cuid())
+  organizationId String
+  coachId        String
+  title          String
+  description    String?
+  sport          Sport        @default(FOOTBALL)
+  position       Position?    // null = all positions
+  status         ModuleStatus @default(DRAFT)
+  estimatedMinutes Int        @default(10)
+  passingScore   Int          @default(70) // percentage
+  allowRetake    Boolean      @default(true)
+  maxAttempts    Int?
+  dueDate        DateTime?
+  // Source material
+  sourceType     String?      // "film", "notes", "diagram", "manual"
+  sourceUrl      String?
+  sourceNotes    String?      @db.Text
+  thumbnailUrl   String?
+  aiGenerated    Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  coach        CoachProfile      @relation(fields: [coachId], references: [id])
+  questions    Question[]
+  assignments  ModuleAssignment[]
+  attempts     ModuleAttempt[]
+
+  @@index([organizationId])
+  @@index([coachId])
+  @@index([status])
+  @@index([position])
+}
+
+model Question {
+  id              String       @id @default(cuid())
+  moduleId        String
+  conceptId       String?
+  type            QuestionType @default(MULTIPLE_CHOICE)
+  prompt          String       @db.Text
+  imageUrl        String?
+  videoUrl        String?
+  options         Json?        // array of {id, text, isCorrect}
+  correctAnswer   String?
+  explanation     String?      @db.Text
+  pointValue      Int          @default(10)
+  orderIndex      Int          @default(0)
+  timeLimit       Int?         // seconds
+  aiGenerated     Boolean      @default(false)
+  createdAt       DateTime     @default(now())
+
+  module    LearningModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  concept   Concept?       @relation(fields: [conceptId], references: [id])
+  responses QuestionResponse[]
+
+  @@index([moduleId])
+  @@index([conceptId])
+}
+
+model ModuleAssignment {
+  id          String    @id @default(cuid())
+  moduleId    String
+  teamId      String?
+  athleteId   String?
+  coachId     String
+  dueDate     DateTime?
+  assignedAt  DateTime  @default(now())
+  isActive    Boolean   @default(true)
+
+  module  LearningModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  team    Team?          @relation(fields: [teamId], references: [id])
+  coach   CoachProfile   @relation(fields: [coachId], references: [id])
+
+  @@index([moduleId])
+  @@index([teamId])
+  @@index([athleteId])
+}
+
+model ModuleAttempt {
+  id           String        @id @default(cuid())
+  moduleId     String
+  athleteId    String
+  status       AttemptStatus @default(IN_PROGRESS)
+  score        Float?        // percentage 0-100
+  totalPoints  Int           @default(0)
+  earnedPoints Int           @default(0)
+  startedAt    DateTime      @default(now())
+  completedAt  DateTime?
+  timeSpentSec Int           @default(0)
+  attemptNumber Int          @default(1)
+
+  module    LearningModule   @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  athlete   AthleteProfile   @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+  responses QuestionResponse[]
+
+  @@index([moduleId])
+  @@index([athleteId])
+  @@index([status])
+}
+
+model QuestionResponse {
+  id           String   @id @default(cuid())
+  attemptId    String
+  questionId   String
+  answer       String   @db.Text
+  isCorrect    Boolean  @default(false)
+  pointsEarned Int      @default(0)
+  timeSpentSec Int      @default(0)
+  respondedAt  DateTime @default(now())
+
+  attempt  ModuleAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Question      @relation(fields: [questionId], references: [id])
+
+  @@unique([attemptId, questionId])
+  @@index([attemptId])
+  @@index([questionId])
+}
+
+// ============================================================
+// SPORTS IQ SCORING
+// ============================================================
+
+model SportsIQScore {
+  id               String          @id @default(cuid())
+  athleteId        String
+  conceptId        String?
+  overallScore     Float           @default(0)   // 0-100
+  completionPct    Float           @default(0)
+  consistencyScore Float           @default(0)
+  recentTrend      Float           @default(0)   // positive = improving
+  coachConfidence  Float?          // coach-set override 0-100
+  readinessStatus  ReadinessStatus @default(INSUFFICIENT_DATA)
+  calculatedAt     DateTime        @default(now())
+  periodStart      DateTime?
+  periodEnd        DateTime?
+
+  athlete  AthleteProfile @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+  concept  Concept?       @relation(fields: [conceptId], references: [id])
+
+  @@index([athleteId])
+  @@index([conceptId])
+  @@index([calculatedAt])
+}
+
+// ============================================================
+// COACH FEEDBACK & COMMUNICATION
+// ============================================================
+
+model CoachFeedback {
+  id        String   @id @default(cuid())
+  fromId    String
+  coachId   String
+  athleteId String
+  content   String   @db.Text
+  isPrivate Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  from    User           @relation("FeedbackFrom", fields: [fromId], references: [id])
+  coach   CoachProfile   @relation("CoachFeedback", fields: [coachId], references: [id])
+  athlete AthleteProfile @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+
+  @@index([athleteId])
+  @@index([coachId])
+}
+
+// ============================================================
+// ENGAGEMENT & STREAKS
+// ============================================================
+
+model LearningStreak {
+  id             String    @id @default(cuid())
+  athleteId      String    @unique
+  currentStreak  Int       @default(0)
+  longestStreak  Int       @default(0)
+  lastActiveDate DateTime?
+  totalSessions  Int       @default(0)
+  totalMinutes   Int       @default(0)
+  updatedAt      DateTime  @updatedAt
+
+  athlete AthleteProfile @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================
+// NOTIFICATIONS
+// ============================================================
+
+model Notification {
+  id         String           @id @default(cuid())
+  userId     String
+  athleteId  String?
+  type       NotificationType
+  title      String
+  message    String
+  link       String?
+  isRead     Boolean          @default(false)
+  createdAt  DateTime         @default(now())
+
+  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  athlete AthleteProfile? @relation("AthleteNotifications", fields: [athleteId], references: [id])
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+// ============================================================
+// BILLING / SUBSCRIPTIONS
+// ============================================================
+
+model Subscription {
+  id                   String             @id @default(cuid())
+  organizationId       String             @unique
+  stripeCustomerId     String?            @unique
+  stripeSubscriptionId String?            @unique
+  stripePriceId        String?
+  plan                 SubscriptionPlan   @default(FREE)
+  status               SubscriptionStatus @default(TRIALING)
+  trialEndsAt          DateTime?
+  currentPeriodStart   DateTime?
+  currentPeriodEnd     DateTime?
+  cancelAtPeriodEnd    Boolean            @default(false)
+  seats                Int                @default(25)
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([stripeCustomerId])
+  @@index([status])
+}
+
+// ============================================================
+// AI GENERATION AUDIT LOG
+// ============================================================
+
+model AIGenerationLog {
+  id           String   @id @default(cuid())
+  organizationId String?
+  userId       String
+  feature      String   // "quiz_generation", "summary", "flashcards" etc.
+  model        String
+  promptTokens Int      @default(0)
+  outputTokens Int      @default(0)
+  success      Boolean  @default(true)
+  errorMessage String?
+  metadata     Json?
+  createdAt    DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([userId])
+  @@index([feature])
+  @@index([createdAt])
+}
